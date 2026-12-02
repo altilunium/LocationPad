@@ -29,10 +29,83 @@
             align-items: center;
         }
 
-        /* Search Bar */
-        #search-box {
+        /* Search Bar & Results */
+        #search-wrapper {
+            position: absolute;
             top: 20px;
             left: 50px;
+            z-index: 1000;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        #search-box {
+            position: relative;
+            top: auto;
+            left: auto;
+        }
+
+        #search-results {
+            display: none;
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 6px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+            backdrop-filter: blur(5px);
+            max-height: 300px;
+            overflow-y: auto;
+            width: 318px;
+            box-sizing: border-box;
+        }
+
+        .search-result-item {
+            padding: 10px 12px;
+            border-bottom: 1px solid #eee;
+            cursor: pointer;
+            transition: background 0.15s;
+        }
+
+        .search-result-item:last-child {
+            border-bottom: none;
+        }
+
+        .search-result-item:hover {
+            background: #f0f4f8;
+        }
+
+        .sr-title {
+            font-weight: bold;
+            font-size: 13px;
+            color: #222;
+        }
+
+        .sr-sub {
+            font-size: 11px;
+            color: #666;
+            margin-top: 2px;
+        }
+
+        .sr-meta {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 5px;
+            font-size: 11px;
+        }
+
+        .sr-coords {
+            font-family: monospace;
+            color: #888;
+        }
+
+        .osm-history-link {
+            color: #007bff;
+            text-decoration: none;
+            font-weight: bold;
+        }
+
+        .osm-history-link:hover {
+            text-decoration: underline;
         }
 
         /* Menu Wrapper & Hamburger */
@@ -240,9 +313,12 @@
 
     <div id="map"></div>
 
-    <div id="search-box" class="ui-container">
-        <input type="text" id="coord-input" placeholder="Lat, Lng (e.g. -6.2, 106.8)">
-        <button onclick="handleSearch()">Go</button>
+    <div id="search-wrapper">
+        <div id="search-box" class="ui-container">
+            <input type="text" id="coord-input" placeholder="Search place or Lat, Lng">
+            <button onclick="handleSearch()">Go</button>
+        </div>
+        <div id="search-results"></div>
     </div>
 
     <div id="menu-wrapper">
@@ -261,11 +337,11 @@
         </div>
     </div>
 
-    <div id="controls" class="ui-container">
+    <div id="controls" class="ui-container" style="display:none">
         <button class="danger" onclick="clearAllMarkers()">Delete All in Canvas</button>
     </div>
     
-    <!-- New Valhalla Routing UI Element -->
+    <!-- Valhalla Routing UI Element -->
     <div id="routing-ui" class="ui-container" style="display: none; bottom: 80px; right: 20px; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 160px;">
         <strong style="font-size:14px; margin:0;">Valhalla Routing</strong>
         <div id="route-status" style="font-size:12px; color:#555; margin:0;">Points: 0</div>
@@ -360,6 +436,7 @@
         // Close UI widgets if clicked outside on the map
         map.on('click', () => { 
             document.getElementById('canvas-manager').style.display = 'none'; 
+            document.getElementById('search-results').style.display = 'none';
             contextMenu.style.display = 'none'; 
             closeSidebar();
         });
@@ -543,22 +620,39 @@
             return JSON.parse(localStorage.getItem(getStorageKey()) || "[]");
         }
 
-        // --- Search ---
-        function handleSearch() {
-            const input = document.getElementById('coord-input').value;
-            const parts = input.split(',');
-            if (parts.length !== 2) { alert("Format: Lat, Lng"); return; }
-            
-            const lat = parseFloat(parts[0].trim());
-            const lng = parseFloat(parts[1].trim());
-            if (isNaN(lat) || isNaN(lng)) { alert("Invalid coords"); return; }
+        // --- Search (Coordinates + Photon Text Search) ---
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
 
+        function getOsmTypeFull(osmType) {
+            if (!osmType) return null;
+            const t = osmType.toUpperCase();
+            if (t === 'N') return 'node';
+            if (t === 'W') return 'way';
+            if (t === 'R') return 'relation';
+            return null;
+        }
+
+        function placeSearchMarker(lat, lng, title = "Search Result", subtitle = "", osmUrl = null) {
             if (searchMarker) map.removeLayer(searchMarker);
             searchMarker = L.marker([lat, lng]).addTo(map);
             
+            const safeTitle = escapeHtml(title);
+            const safeSub = subtitle ? `<div style="font-size:11px; color:#555; margin-top:2px;">${escapeHtml(subtitle)}</div>` : '';
+            const historyHtml = osmUrl ? `<div style="margin-top:4px;"><a href="${osmUrl}" target="_blank" rel="noopener noreferrer" class="osm-history-link" style="font-size:11px;">View OSM History ↗</a></div>` : '';
+
             const popupContent = `
-                <div>
-                    <strong>Search Result</strong><br>${lat}, ${lng}
+                <div style="min-width:160px;">
+                    <strong>${safeTitle}</strong>
+                    ${safeSub}
+                    <div style="font-family:monospace; font-size:11px; color:#666; margin-top:4px;">${lat.toFixed(6)}, ${lng.toFixed(6)}</div>
+                    ${historyHtml}
                     <div class="popup-btn-container">
                         <button onclick="removeSearchMarker()" class="danger popup-btn">Close</button>
                         <button onclick="addFromSearch(${lat}, ${lng})" class="popup-btn">Add Place</button>
@@ -571,7 +665,76 @@
 
             searchMarker.bindPopup(popupContent).openPopup();
             searchMarker.on('contextmenu', function(e) { showContextMenu(e, lat, lng); });
-            map.flyTo([lat, lng], 15);
+            map.flyTo([lat, lng], 16);
+        }
+
+        async function handleSearch() {
+            const input = document.getElementById('coord-input').value.trim();
+            const resultsContainer = document.getElementById('search-results');
+            if (!input) return;
+
+            // Check if input matches coordinate format (Lat, Lng)
+            const coordMatch = input.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+            if (coordMatch) {
+                const lat = parseFloat(coordMatch[1]);
+                const lng = parseFloat(coordMatch[2]);
+                if (!isNaN(lat) && !isNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+                    resultsContainer.style.display = 'none';
+                    placeSearchMarker(lat, lng);
+                    return;
+                }
+            }
+
+            // Otherwise perform Photon text search
+            resultsContainer.innerHTML = '<div style="padding:10px 12px; font-size:13px; color:#666;">Searching...</div>';
+            resultsContainer.style.display = 'block';
+
+            try {
+                const resp = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(input)}&limit=8`);
+                const data = await resp.json();
+
+                if (!data.features || data.features.length === 0) {
+                    resultsContainer.innerHTML = '<div style="padding:10px 12px; font-size:13px; color:#666;">No results found.</div>';
+                    return;
+                }
+
+                resultsContainer.innerHTML = '';
+                data.features.forEach(feature => {
+                    const props = feature.properties || {};
+                    const coords = feature.geometry.coordinates; // [lng, lat]
+                    const lng = coords[0];
+                    const lat = coords[1];
+
+                    const name = props.name || props.street || props.city || props.county || props.state || props.country || 'Unnamed Location';
+                    const subParts = [props.street, props.district, props.city, props.state, props.country]
+                        .filter((v, i, a) => v && v !== name && a.indexOf(v) === i);
+                    const subtitle = subParts.join(', ');
+
+                    const osmTypeFull = getOsmTypeFull(props.osm_type);
+                    const osmId = props.osm_id;
+                    const osmUrl = (osmTypeFull && osmId) ? `https://pewu.github.io/osm-history/#/${osmTypeFull}/${osmId}` : null;
+
+                    const item = document.createElement('div');
+                    item.className = 'search-result-item';
+                    item.innerHTML = `
+                        <div class="sr-title">${escapeHtml(name)}</div>
+                        ${subtitle ? `<div class="sr-sub">${escapeHtml(subtitle)}</div>` : ''}
+                        <div class="sr-meta">
+                            <span class="sr-coords">${lat.toFixed(5)}, ${lng.toFixed(5)}</span>
+                            ${osmUrl ? `<a href="${osmUrl}" target="_blank" rel="noopener noreferrer" class="osm-history-link" onclick="event.stopPropagation()">OSM History (${osmTypeFull}/${osmId}) ↗</a>` : ''}
+                        </div>
+                    `;
+
+                    item.addEventListener('click', () => {
+                        resultsContainer.style.display = 'none';
+                        placeSearchMarker(lat, lng, name, subtitle, osmUrl);
+                    });
+
+                    resultsContainer.appendChild(item);
+                });
+            } catch (err) {
+                resultsContainer.innerHTML = '<div style="padding:10px 12px; font-size:13px; color:#dc3545;">Search failed. Please try again.</div>';
+            }
         }
 
         function removeSearchMarker() {
@@ -900,10 +1063,10 @@
           if (e.ctrlKey && e.key === '.') {
             e.preventDefault();
             const controls = document.querySelector('#controls');
-            const searchBox = document.querySelector('#search-box');
+            const searchWrapper = document.querySelector('#search-wrapper');
             const menuWrapper = document.querySelector('#menu-wrapper');
 
-            [controls, searchBox, menuWrapper].forEach(el => {
+            [controls, searchWrapper, menuWrapper].forEach(el => {
               if (!el) return;
               el.style.display = el.style.display === 'none' ? '' : 'none';
             });
